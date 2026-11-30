@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/compaction"
@@ -91,15 +92,16 @@ type Config struct {
 	// shared provider emits different header values per session.
 	SessionHeaderKey string
 	// UserAgent, when non-empty, overrides the User-Agent header on every outbound
-	// LLM request built from this config. Empty = don't set it, leaving the Go/Norma
-	// default UA untouched (the historical behavior). Validated by ValidateUserAgent.
+	// LLM request built from this config. Empty selects the browser-like default.
+	// Validated by ValidateUserAgent.
 	UserAgent string
 	// CustomHeaders are static Bedrock gateway headers, one Name: Value per line.
 	CustomHeaders string
-	// TokenSource supplies the OAuth access token of a FormatChatGPTPlan profile
-	// (nil for every other format). Set by the server from the profile's
-	// chatgpt_accounts row; never persisted.
+	// TokenSource supplies the OAuth access token of a subscription profile.
+	// Set by the server from the linked account; never persisted.
 	TokenSource TokenSource
+	// KimiDeviceID is ARTEX's stable Kimi device fingerprint for this install.
+	KimiDeviceID string
 	// Retry holds the retry parameters resolved for this config (profile override →
 	// global policy → built-in default, resolved server-side). See RetryConfig for
 	// the per-layer semantics; zero values = fully inherit the built-in defaults.
@@ -181,7 +183,9 @@ func normalizeOllamaBaseURL(raw string) string {
 
 // NeedsAPIKey reports whether this provider format requires an API key to be
 // usable. Ollama (local server) is keyless; every cloud format needs one.
-func (c Config) NeedsAPIKey() bool { return c.Format != FormatOllama && c.Format != FormatChatGPTPlan }
+func (c Config) NeedsAPIKey() bool {
+	return c.Format != FormatOllama && c.Format != FormatChatGPTPlan && c.Format != FormatKimiCode
+}
 
 // CompactionWindow returns the model context window in TOKENS for compaction
 // thresholds, resolved from the user-configured size (ContextWindowK). 0/unset →
@@ -345,6 +349,12 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		// Plan-billed inference has exactly one endpoint and no API key; the
 		// OAuth token comes from Config.TokenSource.
 		c.BaseURL, c.APIKey = ChatGPTPlanBaseURL, ""
+	case "kimi-code":
+		c.Format = FormatKimiCode
+		c.BaseURL, c.APIKey = KimiCodeBaseURL, ""
+		if c.Model == "" {
+			c.Model = "kimi-for-coding"
+		}
 	case "bedrock-gateway":
 		c.Format = FormatBedrockGateway
 		// No public-provider defaults: an absent URL, model or token fails closed.
@@ -384,6 +394,8 @@ func (c Config) Provider() string {
 		return "bedrock-gateway"
 	case FormatChatGPTPlan:
 		return "chatgpt-plan"
+	case FormatKimiCode:
+		return "kimi-code"
 	}
 	return "anthropic"
 }
@@ -434,6 +446,18 @@ func (c Config) NewProvider() (llm.Provider, error) {
 		wireFormat, baseURL, apiKey = llm.FormatOpenAIResponses, chatgptPlanEndpoint, chatgptPlanPlaceholderKey
 		qt := client.Transport.(quotaAwareTransport)
 		qt.base = &chatgptPlanTransport{base: qt.base, tokens: c.TokenSource}
+		client.Transport = qt
+	}
+	if wireFormat == FormatKimiCode {
+		if c.TokenSource == nil {
+			return nil, errors.New("kimi-code profile has no signed-in Kimi account")
+		}
+		if strings.TrimSpace(c.Model) == "" {
+			return nil, errors.New("kimi-code profile needs a model")
+		}
+		wireFormat, baseURL, apiKey = llm.FormatAnthropic, kimiCodeEndpoint, kimiCodePlaceholderKey
+		qt := client.Transport.(quotaAwareTransport)
+		qt.base = &kimiCodeTransport{base: qt.base, tokens: c.TokenSource, deviceID: c.KimiDeviceID}
 		client.Transport = qt
 	}
 	lc := llm.Config{
@@ -529,10 +553,12 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 			req.Header.Set(t.sessionHeaderKey, sid)
 		}
 	}
-	// Custom User-Agent: override only when configured, so an empty value keeps the
-	// underlying transport's default UA exactly as before.
+	// Custom User-Agent wins when configured; otherwise platform/default client
+	// identities normalize to the browser-like target identity.
 	if t.userAgent != "" {
 		req.Header.Set("User-Agent", t.userAgent)
+	} else {
+		egress.ApplyUserAgent(req.Header, "")
 	}
 	// When LLM recording is on, the Recorder puts a Capture on the context so the
 	// raw wire bodies can be persisted. This is the only layer that still sees

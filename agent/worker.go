@@ -64,18 +64,19 @@ type Worker struct {
 	findingRecorder FindingRecorder
 	// triage is the advisory decision-model client for closed-list judgements,
 	// handed to the per-run ToolSet (see agent/triage.go). nil = off.
-	triage      TriageClient
-	prov        llm.Provider
-	model       string
-	workDir     string
-	proxyAddr   string
-	proxyCACert string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
-	factTraffic FactTrafficLookup // proxy captures for fact provenance (nil = activity-only)
-	webSearch   WebSearchOpts     // web_search tool backend selection (off by default)
-	tx          *transcript.Store // raw LLM conversation persistence (nil = off)
-	window      int               // context window in tokens (for compaction)
-	windowFn    func() int        // optional dynamic task-chain minimum
-	maxTurns    int               // max agent turns per run (0 = unlimited)
+	triage         TriageClient
+	prov           llm.Provider
+	model          string
+	workDir        string
+	proxyAddr      string
+	proxyCACert    string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	trafficCapture bool              // exchange recording toggle, independent of the proxy path
+	factTraffic    FactTrafficLookup // proxy captures for fact provenance (nil = activity-only)
+	webSearch      WebSearchOpts     // web_search tool backend selection (off by default)
+	tx             *transcript.Store // raw LLM conversation persistence (nil = off)
+	window         int               // context window in tokens (for compaction)
+	windowFn       func() int        // optional dynamic task-chain minimum
+	maxTurns       int               // max agent turns per run (0 = unlimited)
 	// runTimeout is the wall-clock budget for the main exploration of one intent
 	// (0 = unlimited). When it fires, the run is cut and a settlement round is
 	// forced so already-identified facts get written back instead of being lost.
@@ -176,7 +177,7 @@ func (w *Worker) SetRunTimeout(run time.Duration) {
 const settleWrapUpPrompt = "You are about to be terminated because your budget is exhausted. Do not run any more commands/probes. Please, in order: (1) write back everything you have identified above but not yet written back, item by item — new assets with insert_assets, exploration conclusions/facts with record_fact, confirmed findings with report_finding; (2) **finally, in a single standalone sentence of plain text** summarize what you did and which key conclusions you reached (this sentence is shown as this run's result — be sure to output it)."
 
 func NewWorker(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int, extra ...actool.CoreTool) *Worker {
-	return &Worker{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, extraTools: extra}
+	return &Worker{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, extraTools: extra, trafficCapture: true}
 }
 
 // defaultToolsExcept returns defaultTools(base) minus the named tools (by
@@ -209,6 +210,8 @@ func (w *Worker) compactionWindow() int {
 // traffic through, plus the CA cert path WebFetch trusts to verify HTTPS through
 // that MITM proxy. Empty addr disables the hint.
 func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = addr, caCert }
+
+func (w *Worker) SetTrafficCaptureEnabled(enabled bool) { w.trafficCapture = enabled }
 
 // SetFactTraffic wires the proxy capture store used to classify recorded facts
 // (#124 row 1). nil keeps the activity-only classification.
@@ -416,11 +419,14 @@ func cachePrefixEnabled() bool {
 //
 // Custom DB prompts that reference {{.Now}} remain volatile inside staticPart.
 func workerSystemParts(proxyAddr, caCert, dataDir, runDir string) (staticPart, dynamicHead string) {
+	return workerSystemPartsWithCapture(proxyAddr, caCert, dataDir, runDir, caCert != "")
+}
+
+func workerSystemPartsWithCapture(proxyAddr, caCert, dataDir, runDir string, captureEnabled bool) (staticPart, dynamicHead string) {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
-	// caCert is present only when the recording MITM is on, which is exactly when
-	// the traffic_* tools are registered — so it gates the traffic-tool note.
-	// Optional finding guidance is added for every role after tool resolution.
-	staticPart = body + untrustedContentTail(body) + workerTrafficBlock(caCert != "")
+	// The proxy path and the recording toggle are independent: traffic tools and
+	// their prompt note exist only when exchange recording is enabled.
+	staticPart = body + untrustedContentTail(body) + workerTrafficBlock(captureEnabled)
 	dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlock()
 	return staticPart, dynamicHead
 }
@@ -580,7 +586,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	workerEnv := newDataEnvelope()
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData(), workerEnv)
-	staticPart, dynamicTail := workerSystemParts(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	staticPart, dynamicTail := workerSystemPartsWithCapture(w.proxyAddr, w.proxyCACert, w.workDir, runDir, w.trafficCapture)
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution

@@ -24,12 +24,48 @@ func skillRowState(t *testing.T, d *DB, agentID int64, skill string) (exists, en
 	return true, enabled
 }
 
+func TestSecuritySkillsHaveDefaultVisibility(t *testing.T) {
+	for _, skill := range []string{
+		"cloud-saas-exposure",
+		"dalfox",
+		"external-infrastructure-pentest",
+		"ffuf",
+		"file-upload-security",
+		"graphql-security",
+		"http-protocol-cache",
+		"httpx",
+		"katana",
+		"nmap",
+		"nuclei",
+		"osint",
+		"pentest-mcp",
+		"playwright-cli",
+		"rea",
+		"red-team-campaign",
+		"sqlmap",
+		"ssrf-security",
+		"subfinder",
+		"web-app-pentest",
+		"web-auth-session",
+		"web-authorization-logic",
+		"web-client-security",
+		"web-injection",
+		"websocket-security",
+	} {
+		t.Run(skill, func(t *testing.T) {
+			agents := builtinSkillVisibility[skill]
+			for _, agent := range []string{"pentest", "worker"} {
+				if !slices.Contains(agents, agent) {
+					t.Errorf("%s is not visible to %s by default", skill, agent)
+				}
+			}
+		})
+	}
+}
+
 // TestSkillVisibilityOffIsNotResurrectedBySeed pins the behaviour the seed policy
-// comment already claims: a toggle-off survives the next startup.
-//
-// The seeded map is api-recon -> {pentest, worker}; the agents it names are
-// restored in cleanup so running this suite against a live dev database leaves no
-// changed tool surface behind.
+// comment already claims: a toggle-off survives the next startup. The api-recon
+// bindings are restored in cleanup so a live dev database keeps its tool surface.
 func TestSkillVisibilityOffIsNotResurrectedBySeed(t *testing.T) {
 	const skill = "api-recon"
 	d, err := Open(testDSN(t))

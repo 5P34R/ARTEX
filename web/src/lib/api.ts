@@ -9,7 +9,6 @@ import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
 import type {
   ActiveFindingRetest,
-  ChatGPTAccount,
   Activity,
   Agent,
   AgentDetail,
@@ -18,14 +17,13 @@ import type {
   Asset,
   AssetInterceptRule,
   AssetInterceptRuleInput,
-  TaskCredential,
-  TaskCredentialInput,
   Audit,
   BatchCategoryItem,
   BatchControlItem,
   ChatAttachment,
   ChatBridge,
   ChatBridgeIdentity,
+  ChatGPTAccount,
   CommandRecord,
   Company,
   CompanyScopeMutation,
@@ -46,8 +44,8 @@ import type {
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
-  FindingRetest,
   FindingReportState,
+  FindingRetest,
   FindingStats,
   FindingStatus,
   FindingsPage,
@@ -61,6 +59,7 @@ import type {
   InterceptRule,
   JudgeConfig,
   JudgeUsage,
+  KimiAccount,
   LLMPoolStatus,
   LLMProfile,
   LLMRecordDetail,
@@ -99,6 +98,8 @@ import type {
   TaskAssetScopeMutation,
   TaskCategory,
   TaskConstraint,
+  TaskCredential,
+  TaskCredentialInput,
   TaskGoal,
   TaskLLMResolutions,
   TaskNode,
@@ -755,7 +756,13 @@ export const api = {
   // Save a vulnerability's name/class/severity in one call (inline edit in the findings list); only present fields are sent.
   updateFinding: (
     id: string,
-    fields: { name?: string; vulnclass?: string; severity?: Severity; status?: FindingStatus; report_state?: FindingReportState },
+    fields: {
+      name?: string;
+      vulnclass?: string;
+      severity?: Severity;
+      status?: FindingStatus;
+      report_state?: FindingReportState;
+    },
   ) => patch<Finding>(`/exploration/findings/${id}`, fields),
   // Delete a vulnerability: removes the findings record + the source exploration node (gone from the findings list, the task findings tab, and the exploration graph together).
   deleteFinding: (id: string) => del<{ deleted: boolean; id: number }>(`/exploration/findings/${id}`),
@@ -1026,8 +1033,7 @@ export const api = {
   // Channels are multi-instance resources (several bots of the same kind, each with its own
   // filter rules), so they form their own group instead of the flat settings key/value store.
   notifyMeta: () => get<NotificationMeta>(`/notify/meta`),
-  notifyChannels: () =>
-    get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
+  notifyChannels: () => get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
   notifyCreateChannel: (payload: {
     name: string;
     kind: string;
@@ -1161,7 +1167,7 @@ export const api = {
     user_agent = "", // non-empty = the test overrides the User-Agent header with this value
     custom_headers = "",
     max_tokens_field?: string, // ""=max_tokens | "max_completion_tokens"; omitted = the stored profile's choice
-    account_id = "", // chatgpt-plan: the signed-in ChatGPT account to test with
+    account_id = "", // subscription profile: the signed-in account to test with
   ) =>
     // reply = the model's actual reply (truncated); the backend marks a profile that replies with nothing as failed
     post<{ ok: boolean; error?: string; latency_ms?: number; model?: string; reply?: string }>("/llm/test", {
@@ -1209,6 +1215,7 @@ export const api = {
     custom_headers?: string; // static Bedrock gateway headers; values are write-only
     clear_custom_headers?: boolean;
     oauth_account_id?: number; // chatgpt-plan: the signed-in ChatGPT account this profile uses
+    kimi_account_id?: number; // kimi-code: the signed-in Kimi account this profile uses
     retry?: LLMRetryOverride; // this profile's retry override; all zeros = follow the global retry policy
   }) => post<{ id: number }>("/llm/profiles", p),
   // Sign in with ChatGPT (chatgpt-plan profiles).
@@ -1227,6 +1234,19 @@ export const api = {
   chatgptDeleteAccount: (id: string) => del<{ ok: boolean }>(`/llm/chatgpt/accounts/${id}`),
   chatgptModels: (id: string) =>
     get<{ ok: boolean; error?: string; models?: { id: string; name: string }[] }>(`/llm/chatgpt/accounts/${id}/models`),
+  kimiAccounts: () =>
+    get<{ accounts: KimiAccount[] }>("/llm/kimi/accounts").then((r) => ({ accounts: arr(r.accounts) })),
+  kimiSignin: () =>
+    post<{ session_id: string; verification_url: string; user_code: string; expires_in: number }>(
+      "/llm/kimi/signin",
+      {},
+    ),
+  kimiSigninStatus: (id: string) =>
+    get<{ status: "pending" | "complete" | "error"; error?: string; account?: KimiAccount }>(`/llm/kimi/signin/${id}`),
+  kimiSignout: (id: string) => post<{ ok: boolean }>(`/llm/kimi/accounts/${id}/signout`, {}),
+  kimiDeleteAccount: (id: string) => del<{ ok: boolean }>(`/llm/kimi/accounts/${id}`),
+  kimiModels: (id: string) =>
+    get<{ ok: boolean; error?: string; models?: { id: string; name: string }[] }>(`/llm/kimi/accounts/${id}/models`),
   deleteLLMProfile: (id: string) => del<{ deleted: number }>(`/llm/profiles/${id}`),
   activateLLMProfile: (id: string) => post<{ ok: boolean }>("/llm/profiles/active", { id: Number(id) }),
   // The pool chain's actual order + each profile's breaker state.
@@ -1347,8 +1367,12 @@ export const api = {
     t: Pick<Tool, "description" | "schema" | "agents" | "enabled" | "kind" | "exec" | "deferred">,
   ) => put<{ ok: boolean }>(`/tools/custom/${key}`, t),
   deleteCustomTool: (key: string) => del<{ deleted: string }>(`/tools/custom/${key}`),
-  testCustomTool: (body: { key?: string; kind: string; exec: Record<string, unknown>; params: Record<string, unknown> }) =>
-    post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
+  testCustomTool: (body: {
+    key?: string;
+    kind: string;
+    exec: Record<string, unknown>;
+    params: Record<string, unknown>;
+  }) => post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
   detectPython: () => post<{ python_interpreter: string }>("/settings/python/detect", {}),
 
   // ---- mcp ----

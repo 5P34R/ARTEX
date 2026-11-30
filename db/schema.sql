@@ -1654,3 +1654,22 @@ CREATE TRIGGER trg_chatgpt_accounts_upd BEFORE UPDATE ON chatgpt_accounts
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 -- RESTRICT: an account cannot be removed while a profile signs in with it.
 ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS oauth_account_id BIGINT REFERENCES chatgpt_accounts(id) ON DELETE RESTRICT;
+
+-- Kimi Code device-flow OAuth. Tokens use the same authenticated encryption as
+-- other stored credentials and never appear in account list responses.
+CREATE TABLE IF NOT EXISTS kimi_accounts (
+    id                BIGSERIAL PRIMARY KEY,
+    subject           TEXT NOT NULL UNIQUE,
+    email             TEXT NOT NULL DEFAULT '',
+    access_token      TEXT NOT NULL DEFAULT '',
+    refresh_token     TEXT NOT NULL DEFAULT '',
+    access_expires_at TIMESTAMPTZ,
+    status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','needs_signin')),
+    last_error        TEXT NOT NULL DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS trg_kimi_accounts_upd ON kimi_accounts;
+CREATE TRIGGER trg_kimi_accounts_upd BEFORE UPDATE ON kimi_accounts
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS kimi_account_id BIGINT REFERENCES kimi_accounts(id) ON DELETE RESTRICT;

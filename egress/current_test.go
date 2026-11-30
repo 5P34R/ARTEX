@@ -73,28 +73,28 @@ func (r *recordRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 204, Body: http.NoBody, Request: req}, nil
 }
 
-// Off stays a strict passthrough, through Transport and Dynamic alike.
-func TestOffIsPassthroughAfterSetProfile(t *testing.T) {
+// Off bypasses pacing and caching but still normalizes the User-Agent.
+func TestOffAppliesOnlyUserAgent(t *testing.T) {
 	keepProfile(t)
-	t.Setenv("ARTEX_TARGET_USER_AGENT", "artex-test/1")
+	t.Setenv("ARTEX_TARGET_USER_AGENT", "engagement.test/1")
 	off, ok := ProfileByName("OFF")
-	if !ok || off.Name != "off" || off.UserAgent != "" {
+	if !ok || off.Name != "off" || off.UserAgent != "engagement.test/1" {
 		t.Fatalf("ProfileByName(OFF) = %+v %v", off, ok)
 	}
 	SetProfile(off)
 	base := &recordRT{}
-	if tr := Current().Transport("x", base); tr != http.RoundTripper(base) {
-		t.Fatalf("off Transport = %T, want the base itself", tr)
+	if tr := Current().Transport("x", base); tr == http.RoundTripper(base) {
+		t.Fatal("off Transport did not apply the User-Agent policy")
 	}
 	req := httptest.NewRequest(http.MethodGet, "http://a.example/", nil)
-	if _, err := Dynamic("x", base).RoundTrip(req); err != nil || base.got != req || req.Header.Get("User-Agent") != "" {
-		t.Fatalf("off Dynamic: err=%v same request=%v UA=%q", err, base.got == req, req.Header.Get("User-Agent"))
+	if _, err := Dynamic("x", base).RoundTrip(req); err != nil || base.got == req || base.got.Header.Get("User-Agent") != "engagement.test/1" {
+		t.Fatalf("off Dynamic: err=%v same request=%v UA=%q", err, base.got == req, base.got.Header.Get("User-Agent"))
 	}
 	if len(Current().Snapshot()) != 0 {
 		t.Fatalf("off counted a request: %v", Current().Snapshot())
 	}
 	// Any other profile carries the user agent.
-	if p, _ := ProfileByName("balanced"); p.UserAgent != "artex-test/1" {
+	if p, _ := ProfileByName("balanced"); p.UserAgent != "engagement.test/1" {
 		t.Fatalf("balanced UserAgent = %q", p.UserAgent)
 	}
 	if _, ok := ProfileByName(""); ok {

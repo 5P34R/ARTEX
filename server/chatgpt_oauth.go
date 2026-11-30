@@ -967,10 +967,17 @@ func (s *Server) afterChatGPTChange() {
 	s.reapplyActiveProfile()
 }
 
-// applyProfileAuth gives a chatgpt-plan config the token source of its account.
+// applyProfileAuth gives a subscription config the token source of its account.
 func (s *Server) applyProfileAuth(cfg *agent.Config, p *db.LLMProfile) {
-	if cfg.Format != agent.FormatChatGPTPlan || p.OAuthAccountID == 0 {
-		return
+	switch cfg.Format {
+	case agent.FormatChatGPTPlan:
+		if p.OAuthAccountID != 0 {
+			cfg.TokenSource = chatgptTokenSource{o: s.chatgpt, accountID: p.OAuthAccountID}
+		}
+	case agent.FormatKimiCode:
+		if p.KimiAccountID != 0 {
+			cfg.TokenSource = kimiTokenSource{o: s.kimi, accountID: p.KimiAccountID}
+			cfg.KimiDeviceID, _ = s.kimi.deviceID()
+		}
 	}
-	cfg.TokenSource = chatgptTokenSource{o: s.chatgpt, accountID: p.OAuthAccountID}
 }

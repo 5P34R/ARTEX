@@ -10,8 +10,8 @@ import (
 	"github.com/Autumn-27/artex/traffic"
 )
 
-// ProxyAddr is the one source of truth for "is there a proxy in the path":
-// the recording proxy while capture is on, the global proxy otherwise.
+// ProxyAddr prefers the local normalizing proxy regardless of recording state;
+// the global proxy is used only when no local proxy is available.
 func TestProxyAddrCoversRecordingAndGlobal(t *testing.T) {
 	m := &Manager{}
 	if got := m.ProxyAddr(); got != "" {
@@ -28,9 +28,14 @@ func TestProxyAddrCoversRecordingAndGlobal(t *testing.T) {
 	}
 	defer tr.Close()
 	m.traffic = tr
-	m.trafficOn = true
-	if got := m.ProxyAddr(); got == "" {
-		t.Fatal("recording proxy not returned by ProxyAddr")
+	for _, enabled := range []bool{false, true} {
+		m.trafficOn = enabled
+		if got := m.ProxyAddr(); got == "" {
+			t.Fatalf("recording proxy not returned with capture enabled=%v", enabled)
+		}
+		if got := m.ProxyCACert(); got == "" {
+			t.Fatalf("proxy CA not returned with capture enabled=%v", enabled)
+		}
 	}
 }
 

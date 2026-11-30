@@ -122,12 +122,12 @@ func TestAssessmentHTTPToolGatedRecordingProxyRedirect(t *testing.T) {
 		t.Fatalf("after redirect approval, got %d initial requests and %d redirect requests", len(sourceUA), len(redirectUA))
 	}
 	for _, got := range []string{<-sourceUA, <-sourceUA} {
-		if got != assessmentTestUA {
-			t.Errorf("initial origin received User-Agent %q, want %q", got, assessmentTestUA)
+		if got != browserTestUA {
+			t.Errorf("initial origin received User-Agent %q, want %q", got, browserTestUA)
 		}
 	}
-	if got := <-redirectUA; got != goTestUA {
-		t.Errorf("redirect origin received User-Agent %q, want %q", got, goTestUA)
+	if got := <-redirectUA; got != browserTestUA {
+		t.Errorf("redirect origin received User-Agent %q, want %q", got, browserTestUA)
 	}
 	pins, err := g.m.pg.ListTargetPins(taskRef(t, task))
 	if err != nil || len(pins) != 2 || !pins[0].NameOnlyEffective || !pins[1].NameOnlyEffective {
@@ -144,7 +144,7 @@ func TestAssessmentHTTPToolGatedRecordingProxyRedirect(t *testing.T) {
 		return len(rows) >= 3
 	})
 	wantCount := map[string]int{sourceURL: 2, redirectURL: 1}
-	wantUA := map[string]string{sourceURL: assessmentTestUA, redirectURL: goTestUA}
+	wantUA := map[string]string{sourceURL: browserTestUA, redirectURL: browserTestUA}
 	for _, row := range rows {
 		raw, _, err := tr.Get(row.ID)
 		if err != nil {

@@ -67,10 +67,10 @@ func parallel(n int, f func(i int)) {
 	wg.Wait()
 }
 
-func TestOffIsStrictPassthrough(t *testing.T) {
+func TestOffBypassesPacingButNormalizesUserAgent(t *testing.T) {
 	g := New(Profile{Name: "off"})
-	if g.Transport("test", http.DefaultTransport) != http.DefaultTransport {
-		t.Fatal("off: Transport must return the base transport itself")
+	if g.Transport("test", http.DefaultTransport) == http.DefaultTransport {
+		t.Fatal("off: Transport must apply the User-Agent policy")
 	}
 	s := newServer(t, 50*time.Millisecond, nil)
 	start := time.Now()
@@ -247,12 +247,13 @@ func TestJitterBounded(t *testing.T) {
 }
 
 func TestUserAgentAndEnv(t *testing.T) {
+	t.Setenv("ARTEX_TARGET_USER_AGENT", "")
 	var got atomic.Value
 	s := newServer(t, 0, func(_ int64, _ http.ResponseWriter, r *http.Request) { got.Store(r.UserAgent()) })
 	p := open
 	do(t, New(p), context.Background(), "GET", s.URL)
-	if ua := got.Load().(string); !strings.HasPrefix(ua, "Go-http-client/") {
-		t.Fatalf("unset: User-Agent = %q, want the Go default", ua)
+	if ua := got.Load().(string); ua != BrowserUserAgent {
+		t.Fatalf("unset: User-Agent = %q, want the browser default", ua)
 	}
 	p.UserAgent = "engagement-ua"
 	do(t, New(p), context.Background(), "GET", s.URL)

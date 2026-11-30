@@ -1,6 +1,7 @@
 ---
 name: playwright-cli
-description: Automate browser interactions, test web pages and work with Playwright tests.
+description: "Automate authorized browser interactions and web security validation with Playwright CLI or the native browser MCP: navigation, forms, session workflows, screenshots, DOM inspection, and client-side evidence."
+mcps: browser
 allowed-tools: Bash(playwright-cli:*) Bash(npx:*) Bash(npm:*)
 ---
 

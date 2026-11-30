@@ -102,7 +102,9 @@ var (
 	colChatGPTIDToken      = secretColumn{"chatgpt_accounts", "id_token", false, ""}
 	colChatGPTAccessToken  = secretColumn{"chatgpt_accounts", "access_token", false, ""}
 	colChatGPTRefreshToken = secretColumn{"chatgpt_accounts", "refresh_token", false, ""}
-	secretColumns          = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colChatGPTIDToken, colChatGPTAccessToken, colChatGPTRefreshToken}, secretSettingColumns()...)
+	colKimiAccessToken     = secretColumn{"kimi_accounts", "access_token", false, ""}
+	colKimiRefreshToken    = secretColumn{"kimi_accounts", "refresh_token", false, ""}
+	secretColumns          = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colChatGPTIDToken, colChatGPTAccessToken, colChatGPTRefreshToken, colKimiAccessToken, colKimiRefreshToken}, secretSettingColumns()...)
 )
 
 // secretSettingKeys are the settings stored encrypted, AAD "settings.<key>".

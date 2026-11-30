@@ -19,6 +19,8 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
 
   artex:
     # Built from this checkout. The previous reference was a third-party
@@ -29,6 +31,10 @@ services:
       args:
         ARTEX_VERSION: ${ARTEX_VERSION:-dev}
     image: artex:local
+    # Share the host network namespace so target traffic uses the host VPN
+    # interface, routes, and DNS exactly as host processes do (Linux only).
+    network_mode: host
+    command: ["-addr", "127.0.0.1:8787", "-proxy", "127.0.0.1:8788"]
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -40,7 +46,7 @@ services:
       # Parts, not a pasted URL. PostgresDSN percent-encodes the password, so a
       # value with / ? % @ : or a space still connects. ARTEX_PG_DSN, when set,
       # would override these and is responsible for its own escaping.
-      ARTEX_PG_HOST: postgres
+      ARTEX_PG_HOST: 127.0.0.1
       ARTEX_PG_PORT: "5432"
       ARTEX_PG_USER: ${POSTGRES_USER:-artex}
       ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
@@ -70,9 +76,6 @@ services:
       ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
       ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
       ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
-    ports:
-      - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
-      - "127.0.0.1:8788:8788"
     volumes:
       # Bind the runtime data directory (traffic index, task files, transcripts, etc.) to data/ in the project root,
       # so it is easy to inspect/back up on the host and survives container rebuilds.

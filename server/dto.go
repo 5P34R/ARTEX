@@ -648,6 +648,7 @@ type LLMProfileDTO struct {
 	CustomHeadersSet bool   `json:"custom_headers_set"`
 	// OAuthAccountID is the ChatGPT account a chatgpt-plan profile signs in with ("" otherwise).
 	OAuthAccountID string `json:"oauth_account_id,omitempty"`
+	KimiAccountID  string `json:"kimi_account_id,omitempty"`
 	// This profile's retry overrides (connect / empty response / same-provider safe
 	// window). Per item attempts: 0=inherit the global policy | -1=disable that retry
 	// layer | >0=count; interval_ms: 0=default exponential backoff | >0=use that fixed millisecond interval. All zero = fully follow the global policy, i.e. the historical behavior.
@@ -683,6 +684,7 @@ func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
 		SessionHeaderKey: p.SessionHeaderKey,
 		UserAgent:        p.UserAgent,
 		OAuthAccountID:   i64sNonZero(p.OAuthAccountID),
+		KimiAccountID:    i64sNonZero(p.KimiAccountID),
 		CustomHeadersSet: p.CustomHeaders != "",
 		Retry:            p.Retry,
 

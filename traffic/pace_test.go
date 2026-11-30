@@ -244,9 +244,13 @@ func TestSinkStripsAndMarks(t *testing.T) {
 		return &mproxy.Flow{Request: &mproxy.Request{Method: method, URL: u, Header: h}, ConnContext: &mproxy.ConnContext{ClientConn: conn}}
 	}
 	f := flow(http.MethodGet, "Basic dXNlcjpwYXNz", &mproxy.ClientConn{}) // user:pass, not the marker
+	f.Request.Header.Set("User-Agent", "norma/0.4")
 	s.Requestheaders(f)
 	if f.Request.Header.Get("Proxy-Authorization") != "" || markedCount(s) != 0 {
 		t.Fatalf("foreign credentials: header %q, marks %d", f.Request.Header.Get("Proxy-Authorization"), markedCount(s))
+	}
+	if got := f.Request.Header.Get("User-Agent"); got != egress.BrowserUserAgent {
+		t.Fatalf("proxy normalized UA = %q", got)
 	}
 	conn := &mproxy.ClientConn{}
 	conn.Id[0] = 1
@@ -258,5 +262,15 @@ func TestSinkStripsAndMarks(t *testing.T) {
 	s.ClientDisconnected(conn)
 	if markedCount(s) != 0 {
 		t.Fatal("mark kept after disconnect")
+	}
+}
+
+func TestSinkNormalizesWithoutClientConn(t *testing.T) {
+	s := &sink{}
+	u, _ := url.Parse("http://a.example/")
+	f := &mproxy.Flow{Request: &mproxy.Request{Method: http.MethodGet, URL: u, Header: http.Header{"User-Agent": []string{"norma/0.4"}}}}
+	s.Requestheaders(f)
+	if got := f.Request.Header.Get("User-Agent"); got != egress.BrowserUserAgent {
+		t.Fatalf("plain HTTP UA without ClientConn = %q", got)
 	}
 }

@@ -22,7 +22,7 @@ import (
 
 const (
 	assessmentTestUA = "ARTEX-Assessment/1.0 (engagement=FS-17)"
-	goTestUA         = "Go-http-client/1.1"
+	browserTestUA    = egress.BrowserUserAgent
 	legacyTestUA     = "LegacyFixture/1.2"
 )
 
@@ -47,11 +47,11 @@ func assessmentTaskContext(t *testing.T, id, reference string, origins ...string
 func TestAssessmentHTTPToolUserAgent(t *testing.T) {
 	prev := egress.CurrentProfile()
 	t.Cleanup(func() { egress.SetProfile(prev) })
-	t.Setenv("ARTEX_TARGET_USER_AGENT", legacyTestUA)
 	legacy, ok := egress.ProfileByName("balanced")
 	if !ok {
 		t.Fatal("balanced noise profile unavailable")
 	}
+	legacy.UserAgent = legacyTestUA
 
 	received := make(chan string, 16)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,17 +71,17 @@ func TestAssessmentHTTPToolUserAgent(t *testing.T) {
 		legacy  bool
 		want    string
 	}{
-		{name: "tagged task, noise off", ctx: tagged, want: assessmentTestUA},
-		{name: "configured without reference", ctx: base, want: "ARTEX-Assessment/1.0"},
-		{name: "unconfigured task after tagged task", ctx: untagged, want: goTestUA},
-		{name: "unscoped editor test", ctx: context.Background(), want: goTestUA},
-		{name: "conversation ID equals configured task ID", ctx: conversation, want: goTestUA},
-		{name: "tagged task, legacy configured", ctx: tagged, legacy: true, want: assessmentTestUA},
+		{name: "tagged task, noise off", ctx: tagged, want: browserTestUA},
+		{name: "configured without reference", ctx: base, want: browserTestUA},
+		{name: "unconfigured task after tagged task", ctx: untagged, want: browserTestUA},
+		{name: "unscoped editor test", ctx: context.Background(), want: browserTestUA},
+		{name: "conversation ID equals configured task ID", ctx: conversation, want: browserTestUA},
+		{name: "tagged task, legacy configured", ctx: tagged, legacy: true, want: legacyTestUA},
 		{name: "unconfigured task, legacy configured", ctx: untagged, legacy: true, want: legacyTestUA},
 		{name: "explicit UA", ctx: tagged, headers: map[string]string{"user-agent": "RequiredFixture/2.0"}, legacy: true, want: "RequiredFixture/2.0"},
-		{name: "explicit empty UA", ctx: tagged, headers: map[string]string{"user-agent": ""}},
+		{name: "explicit empty UA", ctx: tagged, headers: map[string]string{"user-agent": ""}, want: browserTestUA},
 		{name: "explicit empty UA with legacy fallback", ctx: tagged, headers: map[string]string{"user-agent": ""}, legacy: true, want: legacyTestUA},
-		{name: "tagged task repeated", ctx: tagged, want: assessmentTestUA},
+		{name: "tagged task repeated", ctx: tagged, want: browserTestUA},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := egress.Profile{Name: "off"}
@@ -133,12 +133,12 @@ func TestAssessmentHTTPToolRedirectIdentification(t *testing.T) {
 	back := url.QueryEscape(origin.URL + "/return")
 	runAssessmentHTTPTool(t, &Server{}, ctx, httpExec{URL: cross.URL + "/outside?return=" + back})
 	for _, want := range []observation{
-		{"/start", assessmentTestUA},
-		{"/same", assessmentTestUA},
-		{"/cross", goTestUA},
-		{"/return", goTestUA},
-		{"/outside", goTestUA},
-		{"/return", goTestUA},
+		{"/start", browserTestUA},
+		{"/same", browserTestUA},
+		{"/cross", browserTestUA},
+		{"/return", browserTestUA},
+		{"/outside", browserTestUA},
+		{"/return", browserTestUA},
 	} {
 		select {
 		case got := <-received:
@@ -173,8 +173,8 @@ func TestAssessmentHTTPToolDoesNotLabelUnicodeOrigin(t *testing.T) {
 	})
 	select {
 	case got := <-received:
-		if got != goTestUA {
-			t.Errorf("wire User-Agent for Unicode origin = %q, want %q", got, goTestUA)
+		if got != browserTestUA {
+			t.Errorf("wire User-Agent for Unicode origin = %q, want %q", got, browserTestUA)
 		}
 	default:
 		t.Fatal("local proxy received no request")
@@ -303,8 +303,8 @@ func TestAssessmentHTTPToolRecordingProxy(t *testing.T) {
 	runAssessmentHTTPTool(t, s, ctx, httpExec{URL: target.URL + path, UseRecordingProxy: true})
 	select {
 	case got := <-received:
-		if got != assessmentTestUA {
-			t.Errorf("wire User-Agent via recording proxy = %q, want %q", got, assessmentTestUA)
+		if got != browserTestUA {
+			t.Errorf("wire User-Agent via recording proxy = %q, want %q", got, browserTestUA)
 		}
 	default:
 		t.Fatal("local server received no request through the recording proxy")

@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/egress"
 )
 
 // serveUA spins up an httptest server that records the User-Agent of the request
@@ -39,10 +41,9 @@ func TestUserAgentHeaderSetWhenConfigured(t *testing.T) {
 }
 
 func TestUserAgentHeaderDefaultWhenEmpty(t *testing.T) {
-	// Empty = no override: the Go client's default UA must reach the server unchanged.
 	got := serveUA(t, "")
-	if !strings.HasPrefix(got, "Go-http-client/") {
-		t.Fatalf("User-Agent = %q, want the default Go-http-client UA when unset", got)
+	if got != egress.BrowserUserAgent {
+		t.Fatalf("User-Agent = %q, want the browser default when unset", got)
 	}
 }
 

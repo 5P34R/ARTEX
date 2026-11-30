@@ -20,6 +20,33 @@ func (f *failingProvider) Complete(ctx context.Context, req llm.CompletionReques
 	return llm.Message{}, "", llm.Usage{}, f.err
 }
 
+func TestEscalationSkipsDeterministicBadRequests(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(map[bool]string{false: "atomic", true: "stream"}[stream], func(t *testing.T) {
+			resetLLMFailStreaksForTest()
+			prov := &scriptedLLMProvider{err: errors.New("anthropic: status 400: invalid tool call history")}
+			exhaustCalls := 0
+			hooks := taskLLMStreamHooks{
+				current: func(context.Context) (taskLLMSelection, error) {
+					return taskLLMSelection{task: &Task{ID: "1"}, profileID: 7, revision: 1, provider: prov}, nil
+				},
+				exhaust: func(taskLLMSelection, error) (db.TaskLLMTransition, error) {
+					exhaustCalls++
+					return db.TaskLLMTransition{ChainExhausted: true}, nil
+				},
+			}
+			for i := 0; i < 4; i++ {
+				if got := runLogicalCall(context.Background(), stream, "1", hooks); got.err == nil {
+					t.Fatal("expected the bad request to surface")
+				}
+			}
+			if exhaustCalls != 0 || prov.calls != 4 {
+				t.Fatalf("exhaust calls=%d provider calls=%d, want 0 and 4", exhaustCalls, prov.calls)
+			}
+		})
+	}
+}
+
 func TestEscalationAdvancesAfterConsecutiveFailures(t *testing.T) {
 	resetLLMFailStreaksForTest()
 	prov := &failingProvider{err: errors.New("boom: upstream 500")}

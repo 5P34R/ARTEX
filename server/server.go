@@ -48,6 +48,7 @@ var BuildVersion = "dev"
 // frontend.
 type Server struct {
 	chatgpt *chatgptOAuth // Sign in with ChatGPT (chatgpt-plan profiles)
+	kimi    *kimiOAuth    // Kimi Code device OAuth (kimi-code profiles)
 
 	m      *Manager
 	engine *Engine
@@ -213,6 +214,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	s.chatgpt = newChatGPTOAuth(func() *db.DB { return s.m.pg })
 	s.chatgpt.onChange = s.afterChatGPTChange
+	s.kimi = newKimiOAuth(func() *db.DB { return s.m.pg })
+	s.kimi.onChange = s.afterKimiChange
 	s.initSetupToken()
 	s.loadPasswordVersion()
 	s.initSideQuestions()
@@ -1051,6 +1054,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/llm/chatgpt/accounts/{id}/signout", s.chatgptSignOut)
 	mux.HandleFunc("DELETE /api/llm/chatgpt/accounts/{id}", s.chatgptDeleteAccount)
 	mux.HandleFunc("GET /api/llm/chatgpt/accounts/{id}/models", s.chatgptListModels)
+	mux.HandleFunc("GET /api/llm/kimi/accounts", s.kimiListAccounts)
+	mux.HandleFunc("POST /api/llm/kimi/signin", s.kimiStartSignin)
+	mux.HandleFunc("GET /api/llm/kimi/signin/{id}", s.kimiSigninStatus)
+	mux.HandleFunc("POST /api/llm/kimi/accounts/{id}/signout", s.kimiSignOut)
+	mux.HandleFunc("DELETE /api/llm/kimi/accounts/{id}", s.kimiDeleteAccount)
+	mux.HandleFunc("GET /api/llm/kimi/accounts/{id}/models", s.kimiListModels)
 	mux.HandleFunc("GET /api/llm/retry-policy", s.pgGetLLMRetryPolicy)
 	mux.HandleFunc("POST /api/llm/retry-policy", s.pgSaveLLMRetryPolicy)
 	mux.HandleFunc("GET /api/llm/pool", s.pgLLMPoolStatus)
@@ -1725,6 +1734,17 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		}
 		s.applyProfileAuth(&cfg, &db.LLMProfile{OAuthAccountID: accountID})
 	}
+	if cfg.Format == agent.FormatKimiCode {
+		accountID := req.AccountID
+		if accountID == 0 && stored != nil {
+			accountID = stored.KimiAccountID
+		}
+		if accountID == 0 {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "sign in with Kimi Code first"})
+			return
+		}
+		s.applyProfileAuth(&cfg, &db.LLMProfile{KimiAccountID: accountID})
+	}
 	// Keyless formats (Ollama) skip the key resolution entirely.
 	if cfg.NeedsAPIKey() {
 		// API key resolution precedence: form input > the named profile's stored key > the global config's key.
@@ -1849,10 +1869,6 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := goalGateCheck(req.Goal); err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
 	if req.TimeoutSeconds < 0 {
 		req.TimeoutSeconds = 0
 	}
@@ -1881,6 +1897,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.CompanyIDs = companyIDs
+	if err := taskGoalGateCheck(req.Goal, len(req.CompanyIDs)); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	interceptRules, err := buildTaskInterceptRules(req.InterceptRules)
 	if err != nil {
 		writeErr(w, 400, "invalid task-level intercept rules: "+err.Error())

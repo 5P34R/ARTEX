@@ -2200,6 +2200,20 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 			p.PoolExclude = true
 		}
 		p.ClearCustomHeaders = true
+	} else if p.Format == db.FormatKimiCode {
+		if p.KimiAccountID == 0 {
+			writeErr(w, 400, "sign in with Kimi Code and pick the account for this profile")
+			return
+		}
+		if _, err := pg.KimiAccountByID(p.KimiAccountID); err != nil {
+			writeErr(w, 400, "the selected Kimi account does not exist")
+			return
+		}
+		p.BaseURL, p.APIKey = "", ""
+		if p.ID == 0 {
+			p.PoolExclude = true
+		}
+		p.ClearCustomHeaders = true
 	} else {
 		p.ClearCustomHeaders = true
 	}

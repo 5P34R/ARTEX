@@ -112,6 +112,8 @@ func isQuotaExhaustedError(err error) bool {
 // the chain advances exactly like a quota exhaust, carrying the true reason.
 // Deliberately escalation-only: no auto-downgrade (a mid-task model swap-down
 // risks behavior drift and flapping; the operator can reset the chain).
+// Deterministic HTTP 400 requests are excluded: they cannot be repaired by
+// replaying on another profile and must not exhaust an otherwise healthy chain.
 const llmFailStreakThreshold = 3
 
 var llmFailStreaks = struct {
@@ -415,7 +417,7 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 		}
 		// Non-quota failures on a chain profile escalate after a consecutive
 		// streak (#99): same advance path as quota exhaust, truthful reason.
-		if selection.profileID != 0 && !isQuotaExhaustedError(callErr) && ctx.Err() == nil {
+		if selection.profileID != 0 && !isQuotaExhaustedError(callErr) && llmpool.StatusOf(callErr) != 400 && ctx.Err() == nil {
 			if noteLLMCallFailure(taskID, selection.profileID) {
 				cause := fmt.Errorf("profile #%d failed %d consecutive calls (last: %w)", selection.profileID, llmFailStreakThreshold, callErr)
 				transition, markErr := hooks.exhaust(selection, cause)
@@ -566,7 +568,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 			// streak (#99), mirroring completeTaskLLM. Escalation only applies to
 			// uncommitted streams: once events reached the caller, replaying on a
 			// new profile could duplicate delivered output, so the error surfaces.
-			if selection.profileID != 0 && !committed && !isQuotaExhaustedError(streamErr) && ctx.Err() == nil {
+			if selection.profileID != 0 && !committed && !isQuotaExhaustedError(streamErr) && llmpool.StatusOf(streamErr) != 400 && ctx.Err() == nil {
 				if noteLLMCallFailure(taskID, selection.profileID) {
 					cause := fmt.Errorf("profile #%d failed %d consecutive calls (last: %w)", selection.profileID, llmFailStreakThreshold, streamErr)
 					transition, markErr := hooks.exhaust(selection, cause)
@@ -841,6 +843,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetNoaEnabled(s.m.NoaCompactionEnabled)     // experimental: noa context compaction (platform-level switch, read every run)
 	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
+	wk.SetTrafficCaptureEnabled(s.m.TrafficEnabled())
 	wk.SetFactTraffic(s.m.traffic) // fact provenance: relabel bytes captured from the target (#124 row 1)
 	wk.SetWebSearch(s.webSearchFor("worker"))
 	wk.SetConstraintInject(s.constraintInjectWorker) // operation-constraint injection into the worker (configurable, on by default)

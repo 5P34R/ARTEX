@@ -20,6 +20,9 @@ func storedProfileFormat(format string) string {
 	if format == FormatChatGPTPlan {
 		return storedFormatChatGPTPlan
 	}
+	if format == FormatKimiCode {
+		return storedFormatKimiCode
+	}
 	return format
 }
 

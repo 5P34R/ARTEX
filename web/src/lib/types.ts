@@ -1160,8 +1160,9 @@ export interface NotificationDelivery {
 export interface LLMProfile {
   id: string;
   name: string;
-  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway" | "chatgpt-plan";
+  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway" | "chatgpt-plan" | "kimi-code";
   oauth_account_id?: string; // chatgpt-plan: the ChatGPT account it signs in with
+  kimi_account_id?: string; // kimi-code: the Kimi account it signs in with
   base_url?: string;
   proxy?: string;
   model: string;
@@ -1458,7 +1459,6 @@ export type TaskCredential = TaskCredentialInput & {
   created_at: string;
   updated_at: string;
 };
-
 
 export interface AssetInterceptRule {
   id: number;
@@ -1912,4 +1912,13 @@ export interface ChatBridge {
   secret_keys: string[];
   status: ChatBridgeStatus;
   updated_at?: string;
+}
+
+export interface KimiAccount {
+  id: string;
+  email: string;
+  status: "active" | "needs_signin";
+  last_error?: string;
+  access_expires_at: string;
+  updated_at: string;
 }

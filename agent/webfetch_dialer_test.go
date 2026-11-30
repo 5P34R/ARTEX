@@ -222,27 +222,21 @@ func TestWebFetchProxiedDialIsTheProxy(t *testing.T) {
 	}
 }
 
-// D-8: a run built with the gate off keeps its direct retry when the gate is
-// switched on during the run, and the retry goes through the pinned dialer: a
-// pinned target is dialled at its pinned address, an unpinned one nowhere.
-func TestWebFetchRetryAfterLiveSwitchIsPinned(t *testing.T) {
+// D-8: direct retry stays disabled even when a run starts with the gate off,
+// because a direct request would bypass the proxy's User-Agent normalization.
+func TestWebFetchRetryAfterLiveSwitchIsDisabled(t *testing.T) {
 	d := testDB(t)
 	t.Cleanup(func() { _ = d.Close() })
 	f := newHookReachFixture(t)
-	scope, res, dialer := dialFixture(t, d, f.taskID)
+	scope, _, dialer := dialFixture(t, d, f.taskID)
 	var on atomic.Bool
 	scope.Enabled = on.Load
 	scope.Interceptor.SetDerivedExemptions(func() []string { return []string{"http://127.0.0.1:1"} })
-	addr, port, hits := listener(t, "retry-reached")
-	dialer.route("203.0.113.7:"+port, addr)
-	dialer.route("203.0.113.8:"+port, addr)
-	res.set("a.example", "203.0.113.7")
-	res.set("b.example", "203.0.113.8")
+	_, port, hits := listener(t, "retry-must-not-be-reached")
 	ctx := intercept.WithTargetScope(t.Context(), scope)
 	tools := withWebFetch(ctx, nil, "http://127.0.0.1:1", "")
 
 	on.Store(true)
-	pinTarget(t, d, scope, "http://a.example:"+port+"/")
 	call := func(u string) (string, bool) {
 		r, err := tools[0].Call(ctx, json.RawMessage(fetchInputJSON(u)), &actool.ToolContext{})
 		if err != nil {
@@ -250,13 +244,15 @@ func TestWebFetchRetryAfterLiveSwitchIsPinned(t *testing.T) {
 		}
 		return r.Flatten(), r.IsError
 	}
-	if out, isErr := call("http://a.example:" + port + "/"); isErr || !strings.Contains(out, "retry-reached") || hits.Load() != 1 {
-		t.Fatalf("pinned target through the retry: error=%v out=%q", isErr, out)
+	for _, host := range []string{"a.example", "b.example"} {
+		if out, isErr := call("http://" + host + ":" + port + "/"); !isErr || !strings.Contains(out, "connection refused") {
+			t.Fatalf("%s: direct retry escaped the proxy: error=%v out=%q", host, isErr, out)
+		}
 	}
-	if out, isErr := call("http://b.example:" + port + "/"); !isErr || !strings.Contains(out, intercept.TargetApprovalPending) || hits.Load() != 1 {
-		t.Fatalf("unpinned target through the retry: error=%v out=%q", isErr, out)
+	if hits.Load() != 0 {
+		t.Fatalf("direct retry reached the origin %d time(s)", hits.Load())
 	}
-	want := []string{"127.0.0.1:1", "203.0.113.7:" + port, "127.0.0.1:1"}
+	want := []string{"127.0.0.1:1", "127.0.0.1:1"}
 	if got := dialer.calls(); !slices.Equal(got, want) {
 		t.Fatalf("dialled %v, want %v", got, want)
 	}

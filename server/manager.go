@@ -295,10 +295,9 @@ type Manager struct {
 	tavilyKey        string
 	keenableKey      string
 	webSearchProxy   string
-	// globalProxy is the egress proxy all target traffic routes through
-	// (http/https/socks5, optional user:pass). Empty = direct. When traffic
-	// capture is on it becomes the MITM's upstream; when capture is off it is
-	// injected into agent bash env / WebFetch directly. See ProxyAddr.
+	// globalProxy is the upstream egress proxy (http/https/socks5, optional
+	// user:pass). Empty = direct. The local recording proxy forwards through it
+	// whenever configured; without a local proxy, agents use it directly.
 	globalProxy string
 }
 
@@ -771,10 +770,10 @@ func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, kee
 const browserMCPName = "browser"
 
 // syncBrowserMCPProxy reconciles the seeded browser MCP's proxy args + CA env with
-// the current traffic-capture state: capture on → route Playwright through the
-// recording proxy (--proxy-server) and trust its MITM CA (NODE_EXTRA_CA_CERTS);
-// capture off → strip both. Idempotent, and a no-op if the user deleted/renamed the
-// MCP. Must be called WITHOUT m.mu held (ProxyAddr/ProxyCACert take the lock).
+// the current proxy state: route Playwright through the local proxy and trust
+// its CA whenever available, independent of the recording toggle. Idempotent,
+// and a no-op if the user deleted/renamed the MCP. Must be called WITHOUT m.mu
+// held (ProxyAddr/ProxyCACert take the lock).
 func (m *Manager) syncBrowserMCPProxy() {
 	servers, err := m.pg.ListMCP()
 	if err != nil {
@@ -792,11 +791,11 @@ func (m *Manager) syncBrowserMCPProxy() {
 		return // user removed/renamed it — leave it alone
 	}
 
-	// "" when capture is off and no global proxy is set. The global proxy can
-	// carry user:password; the row is listed by GET /api/mcp and the address is
-	// logged below, so the credentials are left out of both.
+	// Empty when no proxy is available. The global proxy can carry user:password;
+	// the row is listed by GET /api/mcp and the address is logged below, so the
+	// credentials are left out of both.
 	proxy := proxyWithoutCredentials(m.ProxyAddr())
-	cert := m.ProxyCACert() // "" when capture off
+	cert := m.ProxyCACert()
 
 	args := stripProxyArgs(decodeStrSlice(srv.Args))
 	env := decodeStrMap(srv.Env)
@@ -894,16 +893,12 @@ func (m *Manager) Assets() *pgdb.AssetStore  { return m.assets }
 func (m *Manager) PG() *pgdb.DB              { return m.pg }
 func (m *Manager) Traffic() *traffic.Traffic { return m.traffic }
 
-// ProxyAddr returns the egress proxy address agents route target traffic through:
-//   - capture ON  → the recording MITM proxy (which itself exits via the global
-//     proxy when one is set); agents also get its CA (see ProxyCACert).
-//   - capture OFF → the global egress proxy directly (empty CA — real target
-//     certs), or "" when no global proxy is set (direct, no recording).
-//
-// So the global proxy takes effect in both modes: at the MITM's upstream when
-// capturing, in the agent's own bash env / WebFetch when not.
+// ProxyAddr returns the local recording proxy whenever it is available so all
+// agent HTTP traffic passes the browser User-Agent normalizer. The global proxy
+// remains the upstream when one is configured; without a local proxy it is used
+// directly. Capture enablement controls recording, not this normalization path.
 func (m *Manager) ProxyAddr() string {
-	if m.traffic != nil && m.TrafficEnabled() {
+	if m.traffic != nil {
 		return m.traffic.ProxyAddr()
 	}
 	m.mu.RLock()
@@ -914,8 +909,8 @@ func (m *Manager) ProxyAddr() string {
 // toolUsesProxy reports whether a custom tool's own configuration sends its
 // traffic through a proxy. That call cannot enforce an approved IP, so the
 // target gate treats its pins as name-only. A recording-proxy tool is also
-// covered by ProxyAddr() when capture is on; the per-tool check covers a
-// tool-specific proxy while capture is off.
+// covered by ProxyAddr() whenever a local or global proxy is present; the
+// per-tool check covers a tool-specific proxy without one.
 func (m *Manager) toolUsesProxy(key string) bool {
 	if m.pg == nil {
 		return false
@@ -941,13 +936,11 @@ func (m *Manager) toolUsesProxy(key string) bool {
 	return spec.UseRecordingProxy && m.ProxyAddr() != ""
 }
 
-// ProxyCACert returns the CA cert path agents must trust to verify HTTPS through
-// the egress proxy. Non-empty ONLY when traffic capture is on (the MITM re-signs
-// certs): the global proxy used directly (capture off) is a plain forwarder that
-// preserves real target certs, so no custom CA is needed there. Its emptiness is
-// also the worker's "recording off" signal (see workerSystem).
+// ProxyCACert returns the local recording proxy's CA whenever that proxy is
+// available. Agents need it whenever they use the proxy, independent of whether
+// exchange recording is enabled.
 func (m *Manager) ProxyCACert() string {
-	if m.traffic == nil || !m.TrafficEnabled() {
+	if m.traffic == nil {
 		return ""
 	}
 	return m.traffic.CACertPath()
@@ -962,8 +955,8 @@ func (m *Manager) GlobalProxy() string {
 
 // SetGlobalProxy validates, persists and applies the global egress proxy
 // (http/https/socks5, optional user:pass; empty = direct). It updates the MITM's
-// upstream immediately; callers must rebuild agents (applyLLM) afterwards so the
-// capture-off path (bash env / WebFetch) picks up the change too.
+// upstream immediately; callers must rebuild agents (applyLLM) afterwards so
+// direct clients without a local proxy pick up the change too.
 func (m *Manager) SetGlobalProxy(raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw != "" {

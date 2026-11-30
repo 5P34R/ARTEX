@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestTaskGoalGateAcceptsLinkedCompanyScope(t *testing.T) {
+	goal := "Assess the externally reachable assets supplied by the linked companies and report confirmed vulnerabilities with evidence and remediation."
+	if err := taskGoalGateCheck(goal, 1); err != nil {
+		t.Fatalf("linked company scope should satisfy the target gate: %v", err)
+	}
+	if err := taskGoalGateCheck(goal, 0); err == nil {
+		t.Fatal("a targetless goal without linked companies must still be rejected")
+	}
+}
+
 func TestGoalGateCheck(t *testing.T) {
 	good := map[string]string{
 		"url target":         "Audit " + strings.Repeat("x ", 60) + " at https://example.com/app every module for injection issues and record one finding per issue with evidence.",

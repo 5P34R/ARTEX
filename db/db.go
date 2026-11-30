@@ -322,8 +322,8 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 		}
 		_ = d.SetSetting("interactive_shell_default_v1", "true")
 	}
-	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
-	// user enables it when needed), no proxy by default. The traffic-capture
+	// Seed the built-in browser (Playwright) MCP once, enabled for skill-gated
+	// browser workflows, with no proxy by default. The traffic-capture
 	// toggle injects/strips
 	// the recording proxy + CA at runtime (server.Manager.syncBrowserMCPProxy).
 	// Insert only if absent so we never clobber user edits (args/env/enabled/
@@ -335,13 +335,24 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	// which the image does not have; it ships Playwright's Chromium.
 	if _, err := d.Exec(`
 INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
-VALUES ('browser', 'stdio', $1, $2, '{}', false)
+VALUES ('browser', 'stdio', $1, $2, '{}', true)
 ON CONFLICT (name) DO NOTHING`,
 		browserMCPCommand, browserMCPSeedArgs); err != nil {
 		return fmt.Errorf("seed browser mcp: %w", err)
 	}
 	if err := d.migrateStockBrowserMCP(); err != nil {
 		return fmt.Errorf("migrate browser mcp: %w", err)
+	}
+	for _, seed := range []struct{ name, command, args string }{
+		{name: "dalfox", command: "dalfox", args: `["mcp"]`},
+		{name: "pentest-tools", command: "artex-pentest-mcp", args: `[]`},
+	} {
+		if _, err := d.Exec(`
+INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
+VALUES ($1, 'stdio', $2, $3, '{}', true)
+ON CONFLICT (name) DO NOTHING`, seed.name, seed.command, seed.args); err != nil {
+			return fmt.Errorf("seed %s mcp: %w", seed.name, err)
+		}
 	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
@@ -402,12 +413,37 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in
 // agent keys that should see it by default. The skill FILES themselves live on the
 // filesystem (SkillDir, loaded by norma at runtime); DB only carries this visibility
-// binding. Skills omitted here (e.g. playwright-cli, scopesentry) ship invisible by
-// default — the user turns them on per-agent when needed. scopesentry additionally
+// binding. Skills omitted here (e.g. scopesentry) ship invisible by default —
+// the user turns them on per-agent when needed. scopesentry additionally
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"pentest", "worker"},
+	"api-recon":                       {"pentest", "worker"},
+	"cloud-saas-exposure":             {"pentest", "worker"},
+	"dalfox":                          {"pentest", "worker"},
+	"external-infrastructure-pentest": {"pentest", "worker"},
+	"ffuf":                            {"pentest", "worker"},
+	"file-upload-security":            {"pentest", "worker"},
+	"graphql-security":                {"pentest", "worker"},
+	"http-protocol-cache":             {"pentest", "worker"},
+	"httpx":                           {"pentest", "worker"},
+	"katana":                          {"pentest", "worker"},
+	"nmap":                            {"pentest", "worker"},
+	"nuclei":                          {"pentest", "worker"},
+	"osint":                           {"pentest", "worker"},
+	"pentest-mcp":                     {"pentest", "worker"},
+	"playwright-cli":                  {"pentest", "worker"},
+	"rea":                             {"pentest", "worker"},
+	"red-team-campaign":               {"pentest", "worker"},
+	"sqlmap":                          {"pentest", "worker"},
+	"ssrf-security":                   {"pentest", "worker"},
+	"subfinder":                       {"pentest", "worker"},
+	"web-app-pentest":                 {"pentest", "worker"},
+	"web-auth-session":                {"pentest", "worker"},
+	"web-authorization-logic":         {"pentest", "worker"},
+	"web-client-security":             {"pentest", "worker"},
+	"web-injection":                   {"pentest", "worker"},
+	"websocket-security":              {"pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

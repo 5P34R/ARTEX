@@ -26,6 +26,15 @@ var (
 // goalGateCheck returns a descriptive error when the goal is too ambiguous to
 // dispatch workers against. Order: explicit opt-out, length floor, target
 // presence (URL, domain, IPv4, localhost:port, or absolute path).
+// taskGoalGateCheck accepts linked company asset scopes as concrete targets.
+// Without one, the goal itself must satisfy the ambiguity gate.
+func taskGoalGateCheck(goal string, linkedCompanyCount int) error {
+	if linkedCompanyCount > 0 {
+		return nil
+	}
+	return goalGateCheck(goal)
+}
+
 func goalGateCheck(goal string) error {
 	g := strings.TrimSpace(goal)
 	if goalTargetlessRE.MatchString(g) {

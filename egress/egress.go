@@ -4,7 +4,7 @@
 // changes it at runtime) sets every lever: a token bucket, a jitter and a
 // concurrency cap per host, a global concurrency cap, backoff on 429/503, and,
 // for the GET requests of one task, coalescing and a short cache. The default
-// profile, off, is a strict passthrough: requests and timing are unchanged.
+// profile, off, bypasses pacing and caching but still applies the target User-Agent.
 package egress
 
 import (
@@ -25,7 +25,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
 
 	"github.com/Autumn-27/artex/intercept"
 )
@@ -43,7 +42,7 @@ type Profile struct {
 	MaxRetries int           // retries after a 429/503 (bodiless GET/HEAD/OPTIONS only)
 	BaseDelay  time.Duration // backoff without Retry-After, doubled per retry
 	MaxDelay   time.Duration // cap of one backoff; a longer Retry-After is not retried
-	UserAgent  string        // ARTEX_TARGET_USER_AGENT, set on requests that have none; "" = unchanged
+	UserAgent  string        // optional custom target User-Agent; empty selects the browser default
 }
 
 // MaxJitter caps the jitter of one send.
@@ -57,21 +56,17 @@ var Profiles = map[string]Profile{
 }
 
 // ProfileByName returns the profile name names (off, quiet, balanced or
-// aggressive, any case); ok is false for any other name, "" included. A profile
-// other than off carries ARTEX_TARGET_USER_AGENT; off stays a strict passthrough.
+// aggressive, any case); ok is false for any other name, "" included. Every
+// profile carries the configured browser-like target User-Agent.
 func ProfileByName(name string) (p Profile, ok bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == "off" {
-		return Profile{Name: "off"}, true
+		return Profile{Name: "off", UserAgent: TargetUserAgent()}, true
 	}
 	if p, ok = Profiles[name]; !ok {
-		return Profile{Name: "off"}, false
+		return Profile{Name: "off", UserAgent: TargetUserAgent()}, false
 	}
-	if ua := strings.TrimSpace(os.Getenv("ARTEX_TARGET_USER_AGENT")); strings.ContainsFunc(ua, unicode.IsControl) {
-		slog.Warn("[egress] ARTEX_TARGET_USER_AGENT contains a control character, ignored")
-	} else {
-		p.UserAgent = ua
-	}
+	p.UserAgent = TargetUserAgent()
 	return p, true
 }
 
@@ -414,8 +409,8 @@ func Do[T any](g *Governor, ctx context.Context, u *url.URL, fn func() (T, error
 	return fn()
 }
 
-// Transport returns base (nil: http.DefaultTransport) governed by g; off, base
-// itself. namespace names the client (a custom tool's key, "enrich"): it is
+// Transport returns base (nil: http.DefaultTransport) governed by g; off applies
+// only the browser User-Agent policy. namespace names the client (a custom tool's key, "enrich"): it is
 // part of the cache key, so clients with other proxies, gates or pins never
 // share a response.
 func (g *Governor) Transport(namespace string, base http.RoundTripper) http.RoundTripper {
@@ -423,9 +418,20 @@ func (g *Governor) Transport(namespace string, base http.RoundTripper) http.Roun
 		base = http.DefaultTransport
 	}
 	if g.off() {
-		return base
+		return userAgentTransport{userAgent: g.p.UserAgent, base: base}
 	}
 	return &transport{g, namespace, base}
+}
+
+type userAgentTransport struct {
+	userAgent string
+	base      http.RoundTripper
+}
+
+func (t userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	ApplyUserAgent(req.Header, t.userAgent)
+	return t.base.RoundTrip(req)
 }
 
 type transport struct {
@@ -456,10 +462,8 @@ func (d dynamicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 const maxSharedBody = 2 << 20 // a larger response is neither coalesced nor cached
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if ua := t.g.p.UserAgent; ua != "" && req.Header.Get("User-Agent") == "" {
-		req = req.Clone(req.Context())
-		req.Header.Set("User-Agent", ua)
-	}
+	req = req.Clone(req.Context())
+	ApplyUserAgent(req.Header, t.g.p.UserAgent)
 	task := taskKey(req.Context())
 	if task == "" || req.Method != http.MethodGet || (req.Body != nil && req.Body != http.NoBody) {
 		return t.send(req)

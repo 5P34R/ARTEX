@@ -28,12 +28,13 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/polling";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { ChatGPTAccountPicker } from "./_components/chatgpt-account";
+import { KimiAccountPicker } from "./_components/kimi-account";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
-import { setVisibleInterval } from "@/lib/polling";
 
 // Renders a translated string, turning <b>…</b> spans into bold elements, so a sentence with emphasis stays one key.
 function rich(s: string): React.ReactNode[] {
@@ -63,12 +64,21 @@ const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
     "Which key carries the cap. max_tokens is the default and the vast majority of compatible gateways only accept it; OpenAI's official reasoning models (the o series / GPT-5) conversely only accept max_completion_tokens and fail outright with unsupported_parameter when they receive max_tokens.",
   ),
   anthropic: t("Only selectable for the openai format. Anthropic's field name is fixed as max_tokens."),
-  "openai-responses": t("Only selectable for the openai format. The Responses API's field name is fixed as max_output_tokens."),
+  "openai-responses": t(
+    "Only selectable for the openai format. The Responses API's field name is fixed as max_output_tokens.",
+  ),
   ollama: t("Only selectable for the openai format. Ollama's field name is fixed as max_tokens."),
 };
 // LLM profile formats. The default in the create form is "anthropic"; "ollama" is the
 // keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1).
-type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway" | "chatgpt-plan";
+type ProfileFormat =
+  | "anthropic"
+  | "openai"
+  | "openai-responses"
+  | "ollama"
+  | "bedrock-gateway"
+  | "chatgpt-plan"
+  | "kimi-code";
 const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: NONE, label: t("Not sent (default)") },
@@ -97,7 +107,14 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
       hint: t("Sign in with ChatGPT in this profile"),
     };
   }
-  if (!p.api_key_hint && p.format !== "ollama" && p.format !== "chatgpt-plan") {
+  if (p.format === "kimi-code" && !p.kimi_account_id) {
+    return {
+      label: t("Not signed in"),
+      cls: "border-muted-foreground/40 text-muted-foreground",
+      hint: t("Sign in with Kimi Code in this profile"),
+    };
+  }
+  if (!p.api_key_hint && p.format !== "ollama" && p.format !== "chatgpt-plan" && p.format !== "kimi-code") {
     return {
       label: t("No Key configured"),
       cls: "border-muted-foreground/40 text-muted-foreground",
@@ -106,7 +123,8 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
   }
   if (m?.state === "tripped") {
     return {
-      label: m.cooldown_secs > 0 ? t("Tripped · {cooldown}", { cooldown: cooldownText(m.cooldown_secs) }) : t("Tripped"),
+      label:
+        m.cooldown_secs > 0 ? t("Tripped · {cooldown}", { cooldown: cooldownText(m.cooldown_secs) }) : t("Tripped"),
       cls: "border-destructive/50 text-destructive",
       hint: m.last_error,
     };
@@ -199,7 +217,9 @@ function PoolSheet({
           <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
             <div className="grid gap-0.5">
               <Label className="text-sm">{t("Enable pool")}</Label>
-              <p className="text-muted-foreground text-xs">{t("Off by default. When off, only the active profile is ever used and a failure stays a failure.")}</p>
+              <p className="text-muted-foreground text-xs">
+                {t("Off by default. When off, only the active profile is ever used and a failure stays a failure.")}
+              </p>
             </div>
             <Switch
               checked={enabled}
@@ -384,7 +404,8 @@ function ProfileSheet({
         profile?.format === "openai-responses" ||
         profile?.format === "ollama" ||
         profile?.format === "bedrock-gateway" ||
-        profile?.format === "chatgpt-plan"
+        profile?.format === "chatgpt-plan" ||
+        profile?.format === "kimi-code"
         ? profile.format
         : "anthropic",
     );
@@ -412,7 +433,7 @@ function ProfileSheet({
     setCustomHeaders("");
     setClearCustomHeaders(false);
     setRetry(profile?.retry ?? ZERO_OVERRIDE);
-    setAccountId(profile?.oauth_account_id ?? "");
+    setAccountId(profile?.format === "kimi-code" ? (profile.kimi_account_id ?? "") : (profile?.oauth_account_id ?? ""));
     setApiKey("");
     setKeyHint(profile?.api_key_hint ?? "");
     setModels([]);
@@ -472,13 +493,16 @@ function ProfileSheet({
         customHeaders,
         // Test with the output-cap key the profile would actually send (OpenAI reasoning models reject max_tokens).
         format === "openai" ? toStore(maxTokensField) : "",
-        format === "chatgpt-plan" ? accountId : "",
+        format === "chatgpt-plan" || format === "kimi-code" ? accountId : "",
       );
       // Show the reply too: only when the model demonstrably spoke is this the same as working inside a session.
       if (r.ok)
-        toast.success(t("Connected · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model }), {
-          description: r.reply ? t("Reply: {reply}", { reply: r.reply }) : undefined,
-        });
+        toast.success(
+          t("Connected · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model }),
+          {
+            description: r.reply ? t("Reply: {reply}", { reply: r.reply }) : undefined,
+          },
+        );
       else toast.error(t("Connection failed: {error}", { error: r.error ?? t("unknown") }));
     } catch (e) {
       toast.error(t("Test error: {error}", { error: (e as Error).message }));
@@ -494,6 +518,10 @@ function ProfileSheet({
     }
     if (format === "chatgpt-plan" && !accountId) {
       toast.error(t("Sign in with ChatGPT and choose the account first"));
+      return;
+    }
+    if (format === "kimi-code" && !accountId) {
+      toast.error(t("Sign in with Kimi Code and choose the account first"));
       return;
     }
     if (saving) return;
@@ -527,10 +555,14 @@ function ProfileSheet({
         user_agent: userAgent.trim(),
         custom_headers: format === "bedrock-gateway" ? customHeaders : "",
         clear_custom_headers: clearCustomHeaders,
-        ...(format === "chatgpt-plan" ? { oauth_account_id: Number(accountId), base_url: "", api_key: "", max_tokens: 0 } : {}),
+        ...(format === "chatgpt-plan"
+          ? { oauth_account_id: Number(accountId), base_url: "", api_key: "", max_tokens: 0 }
+          : {}),
+        ...(format === "kimi-code" ? { kimi_account_id: Number(accountId), base_url: "", api_key: "" } : {}),
         retry,
       });
-      if (isNew) toast.success(t('Created: {name} (use "Set as active" on its card to enable it)', { name: name.trim() }));
+      if (isNew)
+        toast.success(t('Created: {name} (use "Set as active" on its card to enable it)', { name: name.trim() }));
       else
         toast.success(
           profile?.is_default ? t("Saved; the active profile takes effect immediately, no restart needed") : t("Saved"),
@@ -605,6 +637,7 @@ function ProfileSheet({
                   <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
                   <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
                   <SelectItem value="chatgpt-plan">{t("ChatGPT plan (Sign in with ChatGPT)")}</SelectItem>
+                  <SelectItem value="kimi-code">{t("Kimi Code (OAuth)")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -636,7 +669,12 @@ function ProfileSheet({
                     variant="outline"
                     size="icon"
                     className="shrink-0"
-                    disabled={loadingModels || format === "bedrock-gateway" || format === "chatgpt-plan"}
+                    disabled={
+                      loadingModels ||
+                      format === "bedrock-gateway" ||
+                      format === "chatgpt-plan" ||
+                      format === "kimi-code"
+                    }
                     onClick={loadModels}
                     title={t("Load available models from the API")}
                   >
@@ -686,9 +724,14 @@ function ProfileSheet({
           {format === "chatgpt-plan" && (
             <ChatGPTAccountPicker accountId={accountId} onAccountChange={setAccountId} onPickModel={setModel} />
           )}
+          {format === "kimi-code" && (
+            <KimiAccountPicker accountId={accountId} onAccountChange={setAccountId} onPickModel={setModel} />
+          )}
 
-          <div className={cn("grid gap-2", format === "chatgpt-plan" && "hidden")}>
-            <Label htmlFor="p-base-url">{format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}</Label>
+          <div className={cn("grid gap-2", (format === "chatgpt-plan" || format === "kimi-code") && "hidden")}>
+            <Label htmlFor="p-base-url">
+              {format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}
+            </Label>
             <Input
               id="p-base-url"
               className="font-mono"
@@ -701,9 +744,34 @@ function ProfileSheet({
           {format === "bedrock-gateway" && (
             <div className="grid gap-2">
               <Label htmlFor="p-custom-headers">Custom gateway headers (optional)</Label>
-              <textarea id="p-custom-headers" className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm" placeholder="X-Example-Route: demo" value={customHeaders} onChange={(e) => { setCustomHeaders(e.target.value); setClearCustomHeaders(false); }} spellCheck={false} />
-              <p className="text-muted-foreground text-xs">One Name: Value per line. Values are encrypted and cannot be viewed after saving. Leave blank to keep saved headers.</p>
-              {profile?.custom_headers_set && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clearCustomHeaders} onChange={(e) => { setClearCustomHeaders(e.target.checked); if (e.target.checked) setCustomHeaders(""); }} />Clear saved custom headers</label>}
+              <textarea
+                id="p-custom-headers"
+                className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm"
+                placeholder="X-Example-Route: demo"
+                value={customHeaders}
+                onChange={(e) => {
+                  setCustomHeaders(e.target.value);
+                  setClearCustomHeaders(false);
+                }}
+                spellCheck={false}
+              />
+              <p className="text-muted-foreground text-xs">
+                One Name: Value per line. Values are encrypted and cannot be viewed after saving. Leave blank to keep
+                saved headers.
+              </p>
+              {profile?.custom_headers_set && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={clearCustomHeaders}
+                    onChange={(e) => {
+                      setClearCustomHeaders(e.target.checked);
+                      if (e.target.checked) setCustomHeaders("");
+                    }}
+                  />
+                  Clear saved custom headers
+                </label>
+              )}
             </div>
           )}
 
@@ -759,10 +827,8 @@ function ProfileSheet({
             </p>
           </div>
 
-          <div className={cn("grid gap-2", format === "chatgpt-plan" && "hidden")}>
-            <Label htmlFor="p-api-key">
-              {keyLabel}
-            </Label>
+          <div className={cn("grid gap-2", (format === "chatgpt-plan" || format === "kimi-code") && "hidden")}>
+            <Label htmlFor="p-api-key">{keyLabel}</Label>
             <Input
               id="p-api-key"
               type="password"
@@ -1149,9 +1215,7 @@ export default function LLMPage() {
 
                     <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
                       {p.api_key_hint && <span>{p.api_key_hint}</span>}
-                      <span>
-                        {t("{rps}/s · {rpm}/min", { rps: p.rate_per_second, rpm: p.rate_per_minute })}
-                      </span>
+                      <span>{t("{rps}/s · {rpm}/min", { rps: p.rate_per_second, rpm: p.rate_per_minute })}</span>
                       {p.proxy && <span className="truncate">{t("Proxy {proxy}", { proxy: p.proxy })}</span>}
                       {p.reasoning_effort && (
                         <span>
