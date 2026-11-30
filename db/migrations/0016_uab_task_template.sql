@@ -10,6 +10,7 @@ Assess the authorized UAB external estate for exploitable weaknesses that matter
 
 1. CONFIRM THE OPERATING CONTRACT
 - Start only with assets explicitly approved for the task. Current company scope contains 22 named domains and 11 CIDR ranges. Treat those values as scope context, not as automatically approved third-party infrastructure.
+- Before every UAB run and after any network change, verify that tun0 is present and UP on both the host and ARTEX container and that 0.0.0.0/1 and 128.0.0.0/1 route through the VPN gateway. If the interface or routes are absent, pause UAB testing for the operator; never fall back to wlan0 or another direct route.
 - Record testing windows, rate limits, prohibited techniques, supplied test accounts/roles, data restrictions, and stop conditions before active probing.
 - Use only the browser-like default HTTP User-Agent unless a custom non-platform identity is explicitly configured.
 - Never test unrelated tenants, vendors, cloud control planes, or third-party infrastructure merely because it serves a UAB application.
